@@ -56,7 +56,7 @@ func _run() -> void:
 
 	main.camera_offset = Vector2(-1000.0, 9000.0)
 	main._zoom_at(main.get_viewport_rect().size * 0.5, 0.01)
-	var half_view := main.get_viewport_rect().size * 0.5 / main.camera_zoom
+	var half_view: Vector2 = main.get_viewport_rect().size * 0.5 / main.camera_zoom
 	if not _expect(_camera_axis_is_valid(main.camera_offset.x, half_view.x, SIMULATION_SCRIPT.MAP_SIZE.x), "camera x escaped the map after zoom"):
 		quit(1)
 		return
@@ -70,10 +70,10 @@ func _run() -> void:
 	var drag_press := InputEventMouseButton.new()
 	drag_press.button_index = MOUSE_BUTTON_LEFT
 	drag_press.pressed = true
-	drag_press.position = Vector2(100.0, 100.0)
+	drag_press.position = Vector2(100.0, 200.0)
 	main._unhandled_input(drag_press)
 	var drag_motion := InputEventMouseMotion.new()
-	drag_motion.position = Vector2(180.0, 160.0)
+	drag_motion.position = Vector2(180.0, 260.0)
 	main._unhandled_input(drag_motion)
 	if not _expect(main.dragging and main.drag_current == drag_motion.position, "drag marquee did not track mouse motion"):
 		quit(1)
@@ -97,6 +97,32 @@ func _run() -> void:
 		return
 	main._issue_context_order(Vector2(700.0, 200.0))
 	if not _expect(worker["order"] == "move", "selected worker did not receive a move order"):
+		quit(1)
+		return
+
+	# Clicks on the panels must not fall through to the ground beneath them.
+	var minimap: Rect2 = main._minimap_map_rect(main.get_viewport_rect().size)
+	var minimap_order := InputEventMouseButton.new()
+	minimap_order.button_index = MOUSE_BUTTON_RIGHT
+	minimap_order.pressed = true
+	minimap_order.position = minimap.position + minimap.size * 0.25
+	main._unhandled_input(minimap_order)
+	if not _expect(worker["target_position"].distance_to(SIMULATION_SCRIPT.MAP_SIZE * 0.25) < 60.0, "minimap order went somewhere else"):
+		quit(1)
+		return
+	var ordered_target: Vector2 = worker["target_position"]
+	var panel_order := minimap_order.duplicate()
+	panel_order.position = Vector2(100.0, 60.0)
+	main._unhandled_input(panel_order)
+	if not _expect(worker["target_position"] == ordered_target, "a click on a panel ordered units beneath it"):
+		quit(1)
+		return
+	var panel_click := InputEventMouseButton.new()
+	panel_click.button_index = MOUSE_BUTTON_LEFT
+	panel_click.pressed = true
+	panel_click.position = Vector2(100.0, 60.0)
+	main._unhandled_input(panel_click)
+	if not _expect(not main.dragging and main.selected_unit_ids.has(worker["id"]), "a click on a panel cleared the selection"):
 		quit(1)
 		return
 

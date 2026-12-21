@@ -139,6 +139,36 @@ func _run() -> void:
 		quit(1)
 		return
 
+	# Spearmen left standing must defend, and a finished queue must not stack up
+	# on one spot.
+	simulation.reset_match()
+	simulation.set_process(false)
+	var guard = _find_unit(simulation, SIMULATION_SCRIPT.PLAYER, "soldier")
+	var raider = _find_unit(simulation, SIMULATION_SCRIPT.ENEMY, "soldier")
+	raider["position"] = guard["position"] + Vector2(150, 0)
+	for index in range(SIMULATION_SCRIPT.GUARD_SCAN_TICKS):
+		simulation._step(SIMULATION_SCRIPT.TICK_RATE)
+	if not _expect(guard["order"] == "attack" and guard["target_id"] == raider["id"], "idle spearman ignored a nearby raider"):
+		quit(1)
+		return
+
+	simulation.reset_match()
+	var fort: Dictionary = simulation.bases[0]
+	simulation.faction_state[SIMULATION_SCRIPT.PLAYER]["credits"] = 1000.0
+	simulation.faction_state[SIMULATION_SCRIPT.ENEMY]["credits"] = 0.0
+	var known_ids: Array = simulation.units.map(func(unit): return unit["id"])
+	for index in range(3):
+		simulation.queue_production(SIMULATION_SCRIPT.PLAYER, fort["id"], "worker")
+	for index in range(240):
+		simulation._step(SIMULATION_SCRIPT.TICK_RATE)
+	var spawn_points := {}
+	for unit in simulation.units:
+		if unit["owner"] == SIMULATION_SCRIPT.PLAYER and not known_ids.has(unit["id"]):
+			spawn_points[unit["position"]] = true
+	if not _expect(spawn_points.size() == 3, "new units spawned on top of each other"):
+		quit(1)
+		return
+
 	print("simulation smoke test passed")
 	quit()
 

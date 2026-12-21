@@ -16,6 +16,7 @@ An old-school real-time strategy prototype set in an alternate Iron Age Gaul.
 - Production queues and a basic enemy AI
 - Click selection, drag-box selection, and contextual right-click orders
 - Camera pan, zoom, selection readout, and an old-school minimap
+- Spearmen with nothing to do meet enemies that come near them
 - A simple win condition: break the enemy hillfort
 
 ## Controls
@@ -24,7 +25,8 @@ An old-school real-time strategy prototype set in an alternate Iron Age Gaul.
 | --- | --- |
 | Left click | Select a unit or hillfort |
 | Left-drag | Select multiple friendly units |
-| Right click | Move, extract, or attack |
+| Right click | Move, extract, or attack (also on the minimap) |
+| Left click on the minimap | Move the camera there |
 | WASD / arrow keys | Pan the camera |
 | Mouse wheel | Zoom |
 | Space | Pause / resume |

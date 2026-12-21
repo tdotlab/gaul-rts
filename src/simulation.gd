@@ -10,10 +10,16 @@ const MAP_SIZE := Vector2(2200.0, 1300.0)
 const TICK_RATE := 1.0 / 30.0
 const PLAYER := 0
 const ENEMY := 1
+## How far an idle spearman will go to meet an enemy it can see.
+const GUARD_RADIUS := 240.0
+## Idle guards look around on every eighth tick, staggered by unit id.
+const GUARD_SCAN_TICKS := 8
+const SPAWN_SLOTS := 5
 const DATA_SCRIPT := preload("res://src/game_data.gd")
 
 var accumulator := 0.0
 var elapsed := 0.0
+var tick := 0
 var ai_timer := 0.0
 var next_unit_id := 1
 var next_base_id := 1
@@ -57,6 +63,7 @@ func _process(delta: float) -> void:
 func reset_match(requested_scenario_id: String = "broken_oath") -> void:
 	accumulator = 0.0
 	elapsed = 0.0
+	tick = 0
 	ai_timer = 0.0
 	next_unit_id = 1
 	next_base_id = 1
@@ -98,6 +105,7 @@ func reset_match(requested_scenario_id: String = "broken_oath") -> void:
 
 func _step(delta: float) -> void:
 	elapsed += delta
+	tick += 1
 	ai_timer += delta
 
 	_update_production(delta)
@@ -136,6 +144,7 @@ func _spawn_base(owner: int, position: Vector2) -> int:
 		"hp": 500.0,
 		"max_hp": 500.0,
 		"production_queue": [],
+		"spawn_count": 0,
 	})
 	return base_id
 
@@ -242,7 +251,10 @@ func _update_production(delta: float) -> void:
 			continue
 
 		var spawn_direction := Vector2(-1, 0) if base["owner"] == PLAYER else Vector2(1, 0)
-		var spawn_position: Vector2 = base["position"] + spawn_direction * 90.0
+		# Fan new units out, or a whole queue stands on one spot looking like one unit.
+		var slot := int(base["spawn_count"]) % SPAWN_SLOTS - SPAWN_SLOTS / 2
+		base["spawn_count"] += 1
+		var spawn_position: Vector2 = base["position"] + spawn_direction * 90.0 + Vector2(0, slot * 34.0)
 		_spawn_unit(base["owner"], item["kind"], _clamp_to_map(spawn_position))
 		base["production_queue"].pop_front()
 
@@ -254,6 +266,9 @@ func _update_units(delta: float) -> void:
 		unit["attack_timer"] = max(0.0, unit["attack_timer"] - delta)
 
 		match unit["order"]:
+			"idle":
+				if unit["kind"] == "soldier" and (tick + int(unit["id"])) % GUARD_SCAN_TICKS == 0:
+					_engage_nearest(unit, GUARD_RADIUS)
 			"move":
 				_move_toward(unit, unit["target_position"], delta)
 				if unit["position"].distance_to(unit["target_position"]) < 5.0:
@@ -262,6 +277,26 @@ func _update_units(delta: float) -> void:
 				_update_attack(unit, delta)
 			"gather":
 				_update_gather(unit, delta)
+
+
+func _engage_nearest(unit: Dictionary, radius: float, only_soldiers: bool = false) -> bool:
+	var target = null
+	var best_distance := radius
+	for other in units:
+		if other["owner"] == unit["owner"] or other["hp"] <= 0.0:
+			continue
+		if only_soldiers and other["kind"] != "soldier":
+			continue
+		var distance: float = unit["position"].distance_to(other["position"])
+		if distance <= best_distance:
+			target = other
+			best_distance = distance
+	if target == null:
+		return false
+	unit["order"] = "attack"
+	unit["target_kind"] = "unit"
+	unit["target_id"] = target["id"]
+	return true
 
 
 func _move_toward(unit: Dictionary, target: Vector2, delta: float) -> void:
@@ -394,7 +429,7 @@ func _run_basic_ai() -> void:
 		if unit["owner"] != ENEMY:
 			continue
 		if unit["kind"] == "worker":
-			var needs_resource := unit["order"] == "idle"
+			var needs_resource: bool = unit["order"] == "idle"
 			if unit["order"] == "gather":
 				var current_resource = get_resource_by_id(unit["gather_id"])
 				needs_resource = current_resource == null or not _resource_is_available_to_owner(current_resource, ENEMY)
@@ -406,7 +441,10 @@ func _run_basic_ai() -> void:
 				else:
 					unit["order"] = "idle"
 					unit["gather_id"] = -1
-		elif unit["kind"] == "soldier" and unit["order"] == "idle" and player_base != null:
+		elif unit["target_kind"] == "base" and _engage_nearest(unit, unit["attack_range"], true):
+			# A raider under someone's spear turns to fight before going back to the walls.
+			continue
+		elif unit["order"] == "idle" and player_base != null:
 			unit["order"] = "attack"
 			unit["target_kind"] = "base"
 			unit["target_id"] = player_base["id"]
