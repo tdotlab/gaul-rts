@@ -35,6 +35,7 @@ func _ready() -> void:
 	simulation.state_changed.connect(_on_state_changed)
 	simulation.match_ended.connect(_on_match_ended)
 	font = ThemeDB.fallback_font
+	_clamp_camera()
 	queue_redraw()
 
 
@@ -48,10 +49,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				if _click_on_hud(event.position):
+					return
 				dragging = true
 				drag_start = event.position
 				drag_current = event.position
-			else:
+			elif dragging:
 				drag_current = event.position
 				dragging = false
 				if drag_start.distance_to(drag_current) > 10.0:
@@ -60,11 +63,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					_select_at_screen(event.position)
 				queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			_issue_context_order(screen_to_world(event.position))
+			var minimap := _minimap_map_rect(get_viewport_rect().size)
+			if minimap.has_point(event.position):
+				_issue_context_order(_minimap_to_world(event.position, minimap))
+			elif not _over_hud(event.position):
+				_issue_context_order(screen_to_world(event.position))
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			_zoom_at(event.position, 1.12)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			_zoom_at(event.position, 1.0 / 1.12)
+
+	if event is InputEventMouseMotion and dragging:
+		drag_current = event.position
+		queue_redraw()
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_R:
@@ -78,8 +89,44 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_status("Game paused." if simulation.paused else "Game resumed.")
 		elif event.keycode == KEY_B:
 			_queue_selected_production("soldier")
-		elif event.keycode == KEY_W and selected_base_id >= 0:
+		elif event.keycode == KEY_G and selected_base_id >= 0:
 			_queue_selected_production("worker")
+
+
+## The panels are drawn over the battlefield, so a click on one must not reach
+## the ground hidden beneath it. The minimap answers for itself.
+func _click_on_hud(screen_position: Vector2) -> bool:
+	var minimap := _minimap_map_rect(get_viewport_rect().size)
+	if minimap.has_point(screen_position):
+		camera_offset = _minimap_to_world(screen_position, minimap)
+		_clamp_camera()
+		return true
+	return _over_hud(screen_position)
+
+
+func _over_hud(screen_position: Vector2) -> bool:
+	for rect in _hud_rects(get_viewport_rect().size):
+		if rect.has_point(screen_position):
+			return true
+	return false
+
+
+func _hud_rects(viewport_size: Vector2) -> Array[Rect2]:
+	return [
+		Rect2(16, 16, 530, 112),
+		Rect2(viewport_size.x - 360, 16, 344, 112),
+		Rect2(16, viewport_size.y - 92, 660, 70),
+		Rect2(700, viewport_size.y - 92, 260, 70),
+		Rect2(viewport_size.x - 296, viewport_size.y - 184, 280, 168),
+	]
+
+
+func _minimap_map_rect(viewport_size: Vector2) -> Rect2:
+	return Rect2(viewport_size - Vector2(288, 162), Vector2(264, 138))
+
+
+func _minimap_to_world(screen_position: Vector2, minimap: Rect2) -> Vector2:
+	return (screen_position - minimap.position) / minimap.size * RtsSimulation.MAP_SIZE
 
 
 func _update_camera(delta: float) -> void:
@@ -95,8 +142,7 @@ func _update_camera(delta: float) -> void:
 
 	if direction != Vector2.ZERO:
 		camera_offset += direction.normalized() * camera_speed * delta / camera_zoom
-		camera_offset.x = clamp(camera_offset.x, 640.0 / camera_zoom, RtsSimulation.MAP_SIZE.x - 640.0 / camera_zoom)
-		camera_offset.y = clamp(camera_offset.y, 360.0 / camera_zoom, RtsSimulation.MAP_SIZE.y - 360.0 / camera_zoom)
+	_clamp_camera()
 
 
 func _zoom_at(screen_position: Vector2, factor: float) -> void:
@@ -104,6 +150,19 @@ func _zoom_at(screen_position: Vector2, factor: float) -> void:
 	camera_zoom = clamp(camera_zoom * factor, 0.55, 1.45)
 	var after := screen_to_world(screen_position)
 	camera_offset += before - after
+	_clamp_camera()
+
+
+func _clamp_camera() -> void:
+	var half_view := get_viewport_rect().size * 0.5 / camera_zoom
+	camera_offset.x = _clamp_camera_axis(camera_offset.x, half_view.x, RtsSimulation.MAP_SIZE.x)
+	camera_offset.y = _clamp_camera_axis(camera_offset.y, half_view.y, RtsSimulation.MAP_SIZE.y)
+
+
+func _clamp_camera_axis(value: float, half_view: float, map_extent: float) -> float:
+	if half_view * 2.0 >= map_extent:
+		return map_extent * 0.5
+	return clamp(value, half_view, map_extent - half_view)
 
 
 func _select_at_screen(screen_position: Vector2) -> void:
@@ -117,7 +176,7 @@ func _select_at_screen(screen_position: Vector2) -> void:
 		_set_status("Selected %s." % _unit_label(entity["id"]))
 	elif entity["kind"] == "base":
 		selected_base_id = entity["id"]
-		_set_status("Hillfort selected. Press B for a spearman or W for a gatherer.")
+		_set_status("Hillfort selected. Press B for a spearman or G for a gatherer.")
 
 
 func _select_box(screen_rect: Rect2) -> void:
@@ -353,8 +412,9 @@ func _draw_hud(viewport_size: Vector2) -> void:
 	var border := Color("#6d7e80")
 	var player_state: Dictionary = simulation.faction_state[RtsSimulation.PLAYER]
 	var enemy_state: Dictionary = simulation.faction_state[RtsSimulation.ENEMY]
-	draw_rect(Rect2(16, 16, 530, 112), panel, true)
-	draw_rect(Rect2(16, 16, 530, 112), border, false, 2.0)
+	var hud_rects := _hud_rects(viewport_size)
+	draw_rect(hud_rects[0], panel, true)
+	draw_rect(hud_rects[0], border, false, 2.0)
 	draw_string(font, Vector2(32, 44), simulation.scenario["title"], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#e7d6a0"))
 	draw_string(font, Vector2(32, 68), "%s · %s" % [simulation.scenario["region"], simulation.scenario["subtitle"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#a6b5ad"))
 	draw_string(font, Vector2(32, 94), "%s stores: %03d" % [player_state["short_name"], int(player_state["credits"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#e5c875"))
@@ -362,18 +422,18 @@ func _draw_hud(viewport_size: Vector2) -> void:
 	draw_string(font, Vector2(32, 116), "%s hillfort: %03d / 500" % [player_state["short_name"], int(simulation.bases[0]["hp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, player_state["color"])
 	draw_string(font, Vector2(190, 116), "%s hillfort: %03d / 500" % [enemy_state["short_name"], int(simulation.bases[1]["hp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, enemy_state["color"])
 
-	var objective_rect := Rect2(viewport_size.x - 360, 16, 344, 112)
+	var objective_rect := hud_rects[1]
 	draw_rect(objective_rect, panel, true)
 	draw_rect(objective_rect, border, false, 2.0)
 	draw_string(font, objective_rect.position + Vector2(16, 28), "FIRST BATTLE", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#e7d6a0"))
 	draw_string(font, objective_rect.position + Vector2(16, 54), simulation.scenario["objective"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d2ded7"))
 	draw_string(font, objective_rect.position + Vector2(16, 82), "%s vs. %s" % [player_state["name"], enemy_state["name"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#a6b5ad"))
 
-	var help_rect := Rect2(16, viewport_size.y - 92, 660, 70)
+	var help_rect := hud_rects[2]
 	draw_rect(help_rect, panel, true)
 	draw_rect(help_rect, border, false, 2.0)
 	draw_string(font, Vector2(32, viewport_size.y - 62), "LMB select / drag box   RMB move, extract, or attack", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d2ded7"))
-	draw_string(font, Vector2(32, viewport_size.y - 38), "WASD/arrows pan   wheel zoom   SPACE pause   B spearman   W gatherer", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#a6b5ad"))
+	draw_string(font, Vector2(32, viewport_size.y - 38), "WASD/arrows pan   wheel zoom   SPACE pause   B spearman   G gatherer", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#a6b5ad"))
 	_draw_selection_panel(viewport_size)
 	_draw_minimap(viewport_size)
 
@@ -396,7 +456,7 @@ func _draw_hud(viewport_size: Vector2) -> void:
 func _draw_selection_panel(viewport_size: Vector2) -> void:
 	var panel := Color(0.035, 0.05, 0.065, 0.94)
 	var border := Color("#6d7e80")
-	var panel_rect := Rect2(700, viewport_size.y - 92, 260, 70)
+	var panel_rect := _hud_rects(viewport_size)[3]
 	draw_rect(panel_rect, panel, true)
 	draw_rect(panel_rect, border, false, 2.0)
 
@@ -432,8 +492,8 @@ func _draw_selection_panel(viewport_size: Vector2) -> void:
 func _draw_minimap(viewport_size: Vector2) -> void:
 	var panel := Color(0.035, 0.05, 0.065, 0.94)
 	var border := Color("#6d7e80")
-	var minimap_rect := Rect2(viewport_size.x - 296, viewport_size.y - 184, 280, 168)
-	var map_rect := Rect2(minimap_rect.position + Vector2(8, 22), Vector2(264, 138))
+	var minimap_rect := _hud_rects(viewport_size)[4]
+	var map_rect := _minimap_map_rect(viewport_size)
 	var map_scale := map_rect.size / RtsSimulation.MAP_SIZE
 
 	draw_rect(minimap_rect, panel, true)
